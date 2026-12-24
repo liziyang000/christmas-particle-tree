@@ -45,17 +45,21 @@
     setCameraButton(false, message ? '重试' : '开启相机');
   }
 
-  function facePose({ left, right, jaw, smile, pucker }) {
+  function facePose({ left, right, jaw, smile, pucker, browDown, browUp, roll }) {
     if (Math.min(left, right) > .62) return 'tree';
     if (left > .72 && right < .30) return 'winkLeft';
     if (right > .72 && left < .30) return 'winkRight';
     if (pucker > .70 && jaw < .30) return 'kiss';
     if (smile > .55) return 'heart';
     if (jaw > .52) return 'cloud';
+    if (browDown > .55) return 'snow';
+    if (browUp > .52) return 'star';
+    if (Math.abs(roll) > .38) return 'planet';
     return '';
   }
 
   function trackFace() {
+    const hold = { tree: 500, winkLeft: 180, winkRight: 180, snow: 400, star: 400, planet: 400 };
     let yaw, anchor, candidate, triggerAt, lastTime = -Infinity;
     return face => {
       const now = performance.now();
@@ -84,7 +88,7 @@
       const wink = pose === 'winkLeft' || pose === 'winkRight';
       if (candidate !== pose) {
         candidate = pose;
-        triggerAt = now + (pose === 'tree' ? 500 : wink ? 180 : 260);
+        triggerAt = now + (hold[pose] ?? 260);
       }
       let shape = motion.shape;
       if (pose && now >= triggerAt) {
@@ -98,11 +102,16 @@
         }
       }
       if (turn || shape !== motion.shape) steer(shape, turn);
-      show(shape === 'tree' ? '微笑变爱心 · 张嘴散开 · 转头旋转' : '闭眼半秒变回树 · 转头旋转');
+      const hint = shape === 'tree' ? '微笑变爱心　张嘴变星云' : '闭眼还原　转头旋转';
+      show(hint + '　皱眉变雪花　抬眉变星星　歪头变行星');
     };
   }
 
   function trackHand() {
+    const poses = {
+      Heart: 'heart', Open_Palm: 'cloud', Closed_Fist: 'tree',
+      Victory: 'snow', Thumb_Up: 'star', Pointing_Up: 'planet',
+    };
     let anchor, candidate, count = 0;
     return hand => {
       if (!hand) {
@@ -129,18 +138,10 @@
       count = candidate === hand.pose ? count + 1 : 1;
       candidate = hand.pose;
       if (count < 3) return;
-      if (candidate === 'Heart') {
-        steer('heart');
-        show('比心 · 握拳变回树');
-      } else if (candidate === 'Open_Palm') {
-        steer('cloud');
-        show('张手散开 · 握拳聚合');
-      } else if (candidate === 'Closed_Fist') {
-        steer('tree');
-        show('握拳聚合 · 左右挥手旋转');
-      } else {
-        show('比心变爱心 · 握拳聚合');
-      }
+      const shape = poses[candidate];
+      if (shape && shape !== motion.shape) steer(shape);
+      const hint = motion.shape === 'tree' ? '比心变爱心　张手变星云' : '握拳还原　挥手旋转';
+      show(hint + '　比耶变雪花　点赞变星星　竖食指变行星');
     };
   }
 

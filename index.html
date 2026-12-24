@@ -101,7 +101,13 @@ const SETTINGS = Object.freeze({
     #camera { min-height: 42px; }
     #camera[aria-pressed=true] svg { color: #a2f0db; }
     #gestures svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
-    #control-status { margin-right: auto; color: #def6ff; text-shadow: 0 1px 5px #000; }
+    #control-status {
+      margin-right: auto;
+      color: #def6ff;
+      text-shadow: 0 1px 5px #000;
+      word-break: keep-all;
+      text-wrap: balance;
+    }
     @media (max-width: 600px) and (orientation: portrait), (max-width: 500px) {
       #gestures { flex-wrap: wrap; justify-content: center; font-size: 12px; }
       #mode-switch span, #camera { padding: 0 9px; }
@@ -240,11 +246,11 @@ const SETTINGS = Object.freeze({
   <div id="gestures" lang="zh-CN" hidden>
     <span id="control-status" role="status"></span>
     <div id="mode-switch" role="radiogroup" aria-label="互动方式">
-      <label title="微笑变爱心，张嘴散开，闭眼聚合，左右转头旋转。嘟嘴送飞吻，眨单眼放烟花。">
+      <label title="微笑变爱心，张嘴变星云，皱眉变雪花，抬眉变五角星，歪头变行星。闭眼还原，转头旋转，嘟嘴送飞吻，眨单眼放烟花。">
         <input type="radio" name="mode" value="face" autocomplete="off" checked>
         <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M8.5 9v1m7-1v1M8 14c2 3.5 6 3.5 8 0"/></svg>表情</span>
       </label>
-      <label title="比心变爱心，张手散开，握拳聚合，左右挥手旋转。">
+      <label title="比心变爱心，张手变星云，比耶变雪花，点赞变五角星，食指向上变行星。握拳还原，左右挥手旋转。">
         <input type="radio" name="mode" value="hand" autocomplete="off">
         <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12V5.5a1.65 1.65 0 0 1 3.3 0V11 3.6a1.65 1.65 0 1 1 3.3 0V11 5a1.65 1.65 0 0 1 3.3 0v6.5-4a1.65 1.65 0 1 1 3.3 0v7.2a7.4 7.4 0 0 1-13.5 4.2L2.4 13a1.7 1.7 0 0 1 2.7-2L8 14"/></svg>手势</span>
       </label>
@@ -261,9 +267,14 @@ const TAU = 2 * Math.PI;
 const TREE_HEIGHT = 2.54;
 const TREE_RADIUS = 1.29;
 const TREE_TAPER = 0.84;
-const TREE_STRIDE = 16; // branch, opening position, style, spiral cloud, heart
-// Spread leaves the tree. Heart blends the two destinations without passing through the tree.
-const motion = { shape: 'tree', spread: 0, heart: 0, yaw: 0, targetYaw: 0, burst: null };
+const TREE_LAYOUT = [3, 3, 4, 3, 3, 4, 4, 4]; // branch, origin, style, cloud, heart, snow, star, planet
+const TREE_STRIDE = TREE_LAYOUT.reduce((sum, size) => sum + size, 0);
+// Spread controls departure from the tree. The remaining weight belongs to the cloud.
+const forms = ['heart', 'snow', 'star', 'planet'];
+const motion = {
+  shape: 'tree', spread: 0, weights: [0, 0, 0, 0], from: null, blend: 1,
+  yaw: 0, targetYaw: 0, burst: null,
+};
 const treeRotation = time => time * SETTINGS.rotationSpeed + motion.yaw;
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -280,12 +291,64 @@ function seededRandom(seed) {
   };
 }
 
+// Sample one half-branch, then mirror it around each of six axes. The fourth
+// component controls brightness so the thin crystal edges keep their detail.
+const iceVeins = [
+  [0, .08, 0, .98], [0, .14, .12, .07], [0, .14, .15, .31], [.15, .31, 0, .44],
+  [0, .36, .24, .60], [.13, .49, .25, .49], [.13, .49, .13, .61],
+  [0, .58, .17, .75], [0, .72, .08, .86], [.08, .86, 0, 1],
+];
+function snowPoint(random) {
+  const angle = Math.floor(random() * 6) * TAU / 6;
+  // The main stem is several times longer than a fork.
+  const vein = random() * (iceVeins.length + 3);
+  const [x0, y0, x1, y1] = iceVeins[Math.max(0, Math.floor(vein) - 3)];
+  const t = random();
+  const halo = random() < .17;
+  const width = halo ? .15 : .024;
+  const x = mix(x0, x1, t) * (random() < .5 ? -1 : 1) + (random() + random() - 1) * width;
+  const y = mix(y0, y1, t) + (random() + random() - 1) * width;
+  return [x * Math.cos(angle) - y * Math.sin(angle), x * Math.sin(angle) + y * Math.cos(angle),
+    (random() - .5) * width * 2, halo ? .29 : .66];
+}
+
+// Ten triangular facets meet at a raised centre. Trace the rim and the five ridges in gold.
+function starPoint(random) {
+  const tip = Math.floor(random() * 5) * TAU / 5;
+  const side = random() < .5 ? -1 : 1;
+  const valley = tip + side * TAU / 10;
+  const line = random();
+  const reach = line < .22 ? 1 : Math.sqrt(random());
+  const t = line > .87 ? 0 : random();
+  const x = mix(Math.sin(tip), .45 * Math.sin(valley), t) * reach;
+  const y = mix(Math.cos(tip), .45 * Math.cos(valley), t) * reach;
+  const z = (1 - reach) * .38 * (random() < .72 ? 1 : -1);
+  const grain = random() < .13 ? .13 : .025;
+  return [x + (random() - .5) * grain, y + (random() - .5) * grain, z,
+    line < .22 || line > .87 ? 1.25 : .67 + side * .32];
+}
+
+function planetPoint(random) {
+  const angle = random() * TAU;
+  if (random() < .38) {
+    // Negative values mark the three separated rings.
+    const band = random();
+    const r = band < .17 ? .65 + .024 * random() : band < .82 ? .72 + .14 * random() : .91 + .046 * random();
+    return [r * Math.cos(angle), (random() - .5) * .018, r * Math.sin(angle), -band];
+  }
+  const y = random() * 2 - 1;
+  const r = .51 * Math.sqrt(1 - y * y);
+  const band = .5 + .5 * Math.sin(22 * y + 1.4 * Math.sin(6 * y + angle * 2));
+  return [r * Math.cos(angle), .51 * y, r * Math.sin(angle), band];
+}
+
 function makeTree(count, lowerCount = 0, upperCount = 0) {
   const random = seededRandom(181224);
   const total = count + lowerCount + upperCount;
   const data = new Float32Array(total * TREE_STRIDE);
   const cloud = seededRandom(12347);
   const heart = seededRandom(52281);
+  const crystal = seededRandom(62518);
   const branches = [];
   for (let tier = 0; tier < 13; tier++) {
     const height = .018 + tier * .071;
@@ -377,7 +440,8 @@ function makeTree(count, lowerCount = 0, upperCount = 0) {
       mist ? 11 + size * 8.3 : festive ? 1.60 + size * .88 : size * (upperFill ? .93 : 1),
       mist ? .025 + .080 * luminance : festive ? .52 + .43 * seed : luminance, seed, kind,
       radius * Math.cos(angle), depth, radius * Math.sin(angle),
-      hx * r, hy * r, zHeart * shell * .48], index * TREE_STRIDE);
+      hx * r, hy * r, zHeart * shell * .48,
+      ...snowPoint(crystal), ...starPoint(crystal), ...planetPoint(crystal)], index * TREE_STRIDE);
   }
   return data;
 }
@@ -486,8 +550,12 @@ const treeVertex = `#version 300 es
   layout(location = 2) in vec4 aStyle;
   layout(location = 3) in vec3 aCloud;
   layout(location = 4) in vec3 aHeart;
+  layout(location = 5) in vec4 aSnow;
+  layout(location = 6) in vec4 aStar;
+  layout(location = 7) in vec4 aPlanet;
   uniform float uSpread;
-  uniform vec4 uHeart;
+  uniform vec4 uWeights;
+  uniform mat3 uPoses[4];
   uniform float uGrowth;
   uniform vec3 uDust;
   uniform vec3 uSilver;
@@ -506,6 +574,8 @@ const treeVertex = `#version 300 es
     float gather = 1.0;
     float opening = 1.0;
     vec3 position = target;
+    vec3 planet = vec3(0.);
+    float cloudWeight = 1. - dot(uWeights, vec4(1.));
     if (uGrowth < 1.15) {
       float wake = uGrowth - height + (seed - .5) * .056;
       opening = smoothstep(-.029, .066, wake);
@@ -519,17 +589,22 @@ const treeVertex = `#version 300 es
     }
     if (uSpread > 0.0) {
       float scatter = smoothstep(.16 * seed, .84 + .16 * seed, uSpread);
-      vec3 cloud = turn(aCloud, uRotation + .14 * uTime);
-      cloud.x *= min(1.6, uAspect);
-      cloud.yz = mat2(.8, -.6, .6, .8) * cloud.yz;
-      cloud.y += 1.32 + .14 * cloud.x;
-      if (uHeart.x > 0.) {
-        vec3 heart = turn(aHeart, uHeart.w);
-        heart.xy *= uHeart.yz;
-        heart.y += 1.42;
-        cloud = mix(cloud, heart, uHeart.x);
+      vec3 goal = vec3(0., 1.42 * (1. - cloudWeight), 0.);
+      if (cloudWeight > 0.) {
+        vec3 cloud = turn(aCloud, uRotation + .14 * uTime);
+        cloud.x *= min(1.6, uAspect);
+        cloud.yz = mat2(.8, -.6, .6, .8) * cloud.yz;
+        cloud.y += 1.32 + .14 * cloud.x;
+        goal += cloud * cloudWeight;
       }
-      position = mix(position, cloud, scatter);
+      if (uWeights.x > 0.) goal += (uPoses[0] * aHeart) * uWeights.x;
+      if (uWeights.y > 0.) goal += (uPoses[1] * aSnow.xyz) * uWeights.y;
+      if (uWeights.z > 0.) goal += (uPoses[2] * aStar.xyz) * uWeights.z;
+      if (uWeights.w > 0.) {
+        planet = uPoses[3] * aPlanet.xyz;
+        goal += planet * uWeights.w;
+      }
+      position = mix(position, goal, scatter);
     }
     vec3 p = project(position);
     gl_Position = vec4(p.xy, 0.0, 1.0);
@@ -562,12 +637,32 @@ const treeVertex = `#version 300 es
       tint = mix(tint, vec3(1., .79, .54), max(step(.90, seed), 1. - smoothstep(.18, .64, radius)));
       // The same stars occupy less screen area in portrait.
       float glow = (1.3 + 1.8 * sparkle + 2.5 * exp(-4. * radius)) * clamp(uAspect, .72, 1.);
-      vec3 stars = mix(tint, uWhite, bulb) * light * glow;
-      if (uHeart.x > 0.) {
+      vec3 stars = mix(tint, uWhite, bulb) * light * glow * cloudWeight;
+      if (uWeights.x > 0.) {
         vec3 rose = mix(vec3(1., .045, .21), vec3(1., .28, .58), seed);
         rose = mix(rose, vec3(1., .79, .60), max(bulb, step(.94, seed)));
         float shine = (1.05 + 1.45 * sparkle) * (1. + .52 * aHeart.z) * min(1., uAspect);
-        stars = mix(stars, rose * light * shine, uHeart.x);
+        stars += rose * light * shine * uWeights.x;
+      }
+      float shimmer = light * (.94 + 2.2 * sparkle) * min(1., uAspect);
+      if (uWeights.y > 0.) {
+        vec3 ice = mix(vec3(.12, .51, 1.), vec3(.53, 1., 1.), seed);
+        stars += mix(ice, uWhite, bulb) * shimmer * aSnow.w * uWeights.y;
+      }
+      if (uWeights.z > 0.) {
+        vec3 gold = mix(vec3(1., .25, .028), vec3(1., .85, .32), seed);
+        stars += mix(gold, uWhite, bulb) * shimmer * aStar.w * uWeights.z;
+      }
+      if (uWeights.w > 0.) {
+        vec3 color = mix(vec3(.36, .09, 1.), vec3(.12, .83, 1.), aPlanet.w);
+        float shine = 1.08 + 1.35 * planet.z;
+        if (aPlanet.w < 0.) {
+          color = mix(vec3(1., .42, .28), vec3(1., .86, .57), -aPlanet.w);
+          // Hide the far side of the rings where they pass behind the globe.
+          float r2 = dot(aPlanet.xyz, aPlanet.xyz) - planet.z * planet.z;
+          shine = planet.z > 0. ? 1.35 : .96 * smoothstep(.24, .27, r2);
+        }
+        stars += mix(color, uWhite, bulb) * shimmer * shine * uWeights.w;
       }
       vColor = mix(vColor, stars, uSpread);
     }
@@ -930,7 +1025,7 @@ function createWebGLScene(canvas, particles, rings) {
   if (!gl) return null;
 
   const common = ['uTime', 'uRotation', 'uAspect', 'uPixels', 'uViewOrientation', 'uViewFrame', 'uDust', 'uSilver', 'uWhite'];
-  const tree = createProgram(gl, treeVertex, pointFragment, [...common, 'uGrowth', 'uSpread', 'uHeart', 'uFestiveRed', 'uFestiveGold']);
+  const tree = createProgram(gl, treeVertex, pointFragment, [...common, 'uGrowth', 'uSpread', 'uWeights', 'uPoses', 'uFestiveRed', 'uFestiveGold']);
   const floor = createProgram(gl, ringVertex, pointFragment, [...common, 'uRibbonStart']);
   const band = createProgram(gl, garlandVertex, garlandFragment, [...common, 'uLit', 'uTurns', 'uLaunchLift']);
   const threads = createProgram(gl, garlandDustVertex, pointFragment, [...common, 'uLit', 'uTurns', 'uLaunchLift', 'uChampagne', 'uFlowSpeed']);
@@ -938,7 +1033,7 @@ function createWebGLScene(canvas, particles, rings) {
   const extract = createProgram(gl, fullScreenVertex, extractFragment, ['uSource', 'uTexel', 'uThreshold']);
   const blur = createProgram(gl, fullScreenVertex, blurFragment, ['uSource', 'uStep']);
   const composite = createProgram(gl, fullScreenVertex, compositeFragment, ['uSource', 'uBloom', 'uStrength', 'uTime']);
-  const trees = createGeometry(gl, particles, [3, 3, 4, 3, 3]);
+  const trees = createGeometry(gl, particles, TREE_LAYOUT);
   const ringPoints = createGeometry(gl, rings, [4, 1]);
   const ribbon = createGeometry(gl, makeGarlandMesh(), [2]);
   const ribbonDust = createGeometry(gl, makeGarlandDust(SETTINGS.garlandParticles, SETTINGS.garlandStreams), [4]);
@@ -976,7 +1071,10 @@ function createWebGLScene(canvas, particles, rings) {
     gl.uniform1f(u.uTime, time);
     gl.uniform1f(u.uRotation, treeRotation(time));
     if (u.uSpread) gl.uniform1f(u.uSpread, motion.spread);
-    if (u.uHeart) gl.uniform4fv(u.uHeart, opening.heart);
+    if (u.uWeights && motion.spread > 0) {
+      gl.uniform4fv(u.uWeights, motion.weights);
+      gl.uniformMatrix3fv(u.uPoses, false, opening.poses);
+    }
     gl.uniform1f(u.uAspect, camera.aspect);
     gl.uniform1f(u.uPixels, Math.max(.62, canvas.height / 900));
     gl.uniform4fv(u.uViewOrientation, camera.orientation);
@@ -1076,13 +1174,30 @@ function ripplePulse(age) {
   return age < 0 ? 0 : (.28 + .72 * smooth(0, .061, age)) * (1 - smooth(.14, .76, age));
 }
 
-// Share the same double beat, aspect correction and gentle turn in both renderers.
-function heartPose(time) {
+// Column-major transforms shared by the shader and Canvas. Turn around the
+// local axis first, then tilt and roll the entire figure in the image plane.
+function particlePoses(time) {
+  const ratio = canvas.width / canvas.height;
+  const aspect = clamp(ratio / .69, .7, 1);
+  const poses = new Float32Array(36);
+  function pose(index, size, yaw, pitch, roll) {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    const h = size * aspect;
+    poses.set([
+      size * (cr * c + sr * sp * s), h * (sr * c - cr * sp * s), cp * s,
+      -size * sr * cp, h * cr * cp, sp,
+      size * (sr * sp * c - cr * s), -h * (sr * s + cr * sp * c), cp * c,
+    ], index * 9);
+  }
   const phase = time % 1.26;
   const beat = Math.exp(-160 * (phase - .24) ** 2) + .58 * Math.exp(-125 * (phase - .49) ** 2);
-  const size = 1.4 + .10 * beat;
-  const height = size * clamp(canvas.width / canvas.height / .69, .7, 1);
-  return [smooth(0, 1, motion.heart), size, height, .19 * Math.sin(.94 * time + motion.yaw)];
+  pose(0, 1.4 + .10 * beat, .19 * Math.sin(.94 * time + motion.yaw), 0, 0);
+  pose(1, 1.44, .18 * Math.sin(.7 * time), .12, .18 * time + motion.yaw);
+  pose(2, 1.42 + .035 * Math.sin(2.4 * time), .36 * Math.sin(.8 * time + motion.yaw), 0, .09 * Math.sin(time));
+  pose(3, Math.min(2.23, Math.max(.69, ratio) * 2.2), .32 * time + motion.yaw, .35 + .07 * Math.sin(.7 * time), .36);
+  return poses;
 }
 
 function sampleOpening(time) {
@@ -1133,7 +1248,7 @@ function sampleOpening(time) {
     draw = mix(draw, -.05, smooth(0, .8, motion.spread));
     star.radius *= 1 - smooth(0, .46, motion.spread);
   }
-  return { star, draw, growth, launchLift, heart: heartPose(time) };
+  return { star, draw, growth, launchLift, poses: motion.spread > 0 ? particlePoses(time) : null };
 }
 
 function makeLakeParticles() {
@@ -1424,6 +1539,7 @@ function createCanvasScene(canvas, particles, rings) {
   const red = rgb(SETTINGS.festiveRed);
   const gold = rgb(SETTINGS.festiveGold);
   const step = Math.max(1, Math.ceil(particles.length / TREE_STRIDE / 11600));
+  const offsets = [13, 16, 20, 24]; // heart, snow, star, planet in TREE_LAYOUT
   const projected = {};
   let view;
   let width, height, halo, screenX, screenY, perspective;
@@ -1460,14 +1576,14 @@ function createCanvasScene(canvas, particles, rings) {
     }
   }
 
-  function paintTree(time, pixelScale, rotation, { growth, heart }) {
+  function paintTree(time, pixelScale, rotation, { growth, poses }) {
     if (growth < -.04) return;
     const cosine = Math.cos(rotation), sine = Math.sin(rotation);
     const gathering = growth < 1.15;
     const spin = rotation + .14 * time;
     const cs = Math.cos(spin), sn = Math.sin(spin);
-    const [weight, heartWidth, heartHeight, tilt] = heart;
-    const ch = Math.cos(tilt), sh = Math.sin(tilt);
+    const cloud = 1 - motion.weights.reduce((sum, weight) => sum + weight, 0);
+    const pointScale = 1 + .42 * motion.spread * (1 - cloud - motion.weights[0]);
     for (let i = 0; i < particles.length; i += step * TREE_STRIDE) {
       const kind = particles[i + 9];
       if (kind === 3) continue;
@@ -1475,6 +1591,7 @@ function createCanvasScene(canvas, particles, rings) {
       const level = clamp(particles[i + 1] / TREE_HEIGHT);
       const targetX = particles[i] * cosine - particles[i + 2] * sine;
       const targetZ = particles[i + 2] * cosine + particles[i] * sine;
+      let color, intensity = 1;
       let gather = 1, opening = 1;
       if (gathering) {
         const wake = growth - level + (seed - .5) * .056;
@@ -1493,12 +1610,38 @@ function createCanvasScene(canvas, particles, rings) {
         const x = (particles[i + 10] * cs - particles[i + 12] * sn) * Math.min(1.6, view.aspect);
         const y = particles[i + 11];
         const z = particles[i + 12] * cs + particles[i + 10] * sn;
-        const hx = (particles[i + 13] * ch - particles[i + 15] * sh) * heartWidth;
-        const hy = 1.42 + particles[i + 14] * heartHeight;
-        const hz = particles[i + 15] * ch + particles[i + 13] * sh;
-        project(mix(targetX, mix(x, hx, weight), amount),
-          mix(particles[i + 1], mix(1.32 + .14 * x + .8 * y + .6 * z, hy, weight), amount),
-          mix(targetZ, mix(.8 * z - .6 * y, hz, weight), amount));
+        let gx = cloud * x, gy = 1.42 + cloud * (-.10 + .14 * x + .8 * y + .6 * z);
+        let gz = cloud * (.8 * z - .6 * y);
+        // Dither between palettes as the positions interpolate.
+        let threshold = seed / motion.spread;
+        for (let f = 0; f < forms.length; f++) {
+          const weight = motion.weights[f];
+          if (!weight) continue;
+          const j = i + offsets[f], m = f * 9;
+          const a = particles[j], b = particles[j + 1], c = particles[j + 2];
+          const depth = poses[m + 2] * a + poses[m + 5] * b + poses[m + 8] * c;
+          gx += (poses[m] * a + poses[m + 3] * b + poses[m + 6] * c) * weight;
+          gy += (poses[m + 1] * a + poses[m + 4] * b + poses[m + 7] * c) * weight;
+          gz += depth * weight;
+          if (threshold >= 0 && threshold < weight) {
+            const tone = particles[j + 3];
+            if (forms[f] === 'heart') {
+              color = kind === 1 || kind === 2 ? '#ffe0bb' : seed > .70 ? '#ff83ac' : '#ff325d';
+            } else if (forms[f] === 'snow') {
+              color = seed > .6 ? '#b6ffff' : '#48aeff';
+            } else if (forms[f] === 'star') {
+              color = seed > .6 ? '#ffe588' : '#ff8728';
+              intensity = tone;
+            } else if (tone < 0) {
+              color = '#ffc785';
+              if (depth < 0) intensity = smooth(.24, .27, a * a + b * b + c * c - depth * depth);
+            } else {
+              color = tone > .55 ? '#52d6ff' : '#7958ff';
+            }
+          }
+          threshold -= weight;
+        }
+        project(mix(targetX, gx, amount), mix(particles[i + 1], gy, amount), mix(targetZ, gz, amount));
       } else {
         project(targetX, particles[i + 1], targetZ);
       }
@@ -1510,10 +1653,9 @@ function createCanvasScene(canvas, particles, rings) {
       const side = .47 + .53 * smooth(-1.05, .96, depth);
       const light = particles[i + 7] * opening * (.55 + .45 * gather)
         * (lamp ? .34 + .92 * sparkle : flicker * side) * (1 + .145 * (1 - smooth(.16, .60, level)) * gather);
-      const size = Math.max(.62, particles[i + 6] * pixelScale * perspective * (lamp ? .72 : 1.03));
-      context.fillStyle = festive ? (kind === 4 ? red : gold) : lamp ? white : seed > .71 ? silver : dust;
-      if (weight * motion.spread > seed) context.fillStyle = lamp ? '#ffe0bb' : seed > .70 ? '#ff83ac' : '#ff325d';
-      context.globalAlpha = Math.min(1, light * (1 + motion.spread));
+      const size = Math.max(.62, particles[i + 6] * pixelScale * perspective * (lamp ? .72 : 1.03)) * pointScale;
+      context.fillStyle = color ?? (festive ? (kind === 4 ? red : gold) : lamp ? white : seed > .71 ? silver : dust);
+      context.globalAlpha = Math.min(1, light * (1 + motion.spread) * intensity);
       context.fillRect(screenX - size / 2, screenY - size / 2, size, size);
     }
   }
@@ -3108,12 +3250,31 @@ function paint(time) {
 
 const interactionStart = SETTINGS.phases.title + 1.5;
 
+function advanceMorph(dt) {
+  if (motion.shape === 'tree') {
+    motion.spread = clamp(motion.spread - dt);
+    return;
+  }
+  const leavingTree = motion.spread === 0;
+  motion.spread = clamp(motion.spread + dt * 1.25);
+  if (motion.blend === 1) return;
+  motion.blend = leavingTree ? 1 : clamp(motion.blend + dt * 1.25);
+  const t = smooth(0, 1, motion.blend);
+  for (let i = 0; i < forms.length; i++) {
+    motion.weights[i] = mix(motion.from[i], Number(forms[i] === motion.shape), t);
+  }
+}
+
 function steer(shape, turn = 0) {
-  motion.shape = shape;
+  if (shape !== motion.shape) {
+    motion.shape = shape;
+    // Re-target even a partially completed transition without snapping back.
+    motion.from = motion.weights.slice();
+    motion.blend = 0;
+  }
   motion.targetYaw += turn;
-  if (motion.spread === 0 || reducedMotion.matches) motion.heart = Number(shape === 'heart');
   if (reducedMotion.matches) {
-    motion.spread = Number(shape !== 'tree');
+    advanceMorph(1);
     motion.yaw = motion.targetYaw;
     paint(elapsed);
   }
@@ -3126,10 +3287,7 @@ function frame(stamp) {
   elapsed += dt;
   lastStamp = stamp;
   if (elapsed >= interactionStart) {
-    motion.spread = clamp(motion.spread + (motion.shape === 'tree' ? -dt : dt * 1.25));
-    if (motion.shape !== 'tree') {
-      motion.heart = clamp(motion.heart + (motion.shape === 'heart' ? 1 : -1) * dt * 1.25);
-    }
+    advanceMorph(dt);
     motion.yaw = mix(motion.yaw, motion.targetYaw, 1 - Math.exp(-10 * dt));
   }
   paint(elapsed);

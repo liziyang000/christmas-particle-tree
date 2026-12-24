@@ -24,6 +24,9 @@ export function detect(recognizer, frame) {
   const matrix = result.facialTransformationMatrixes[0]?.data;
   return {
     yaw: matrix && Math.atan2(-matrix[8], matrix[10]),
+    roll: matrix && Math.atan2(matrix[1], matrix[0]),
+    browUp: (scores.browInnerUp + scores.browOuterUpLeft + scores.browOuterUpRight) / 3,
+    browDown: (scores.browDownLeft + scores.browDownRight) / 2,
     smile: (scores.mouthSmileLeft + scores.mouthSmileRight) / 2,
     jaw: scores.jawOpen,
     pucker: scores.mouthPucker,
