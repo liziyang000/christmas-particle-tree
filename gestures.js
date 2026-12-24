@@ -6,6 +6,10 @@
   const status = document.querySelector('#control-status');
   const camera = document.querySelector('#camera');
   const video = document.querySelector('#webcam');
+  // iOS WebKit can expose OffscreenCanvas without usable WebGL in a worker.
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const usePage = ios || !window.OffscreenCanvas || !window.createImageBitmap || !window.Worker;
   let session = null;
   let startWhenVisible = true;
   controls.hidden = false;
@@ -20,9 +24,12 @@
   }
 
   function stopRecognition() {
-    cancelAnimationFrame(session.request);
-    session.worker?.terminate();
-    session.worker = null;
+    const run = session.recognition;
+    if (!run) return;
+    session.recognition = null;
+    cancelAnimationFrame(run.request);
+    run.worker?.terminate();
+    run.recognizer?.close();
     motion.burst = null;
   }
 
@@ -137,47 +144,45 @@
     };
   }
 
-  function startRecognition() {
-    const active = session;
+  async function startRecognition() {
+    const run = session.recognition = {};
     const face = modes.querySelector(':checked').value === 'face';
     const label = face ? '表情' : '手势';
+    const source = face ? './face-worker.js' : './gesture-worker.js';
     show('正在加载' + label + '识别…');
     const recognize = face ? trackFace() : trackHand();
-    let worker;
-    try {
-      worker = active.worker = new Worker(face ? './face-worker.js' : './gesture-worker.js', { type: 'module' });
-    } catch {
-      stop(label + '识别不可用，请重试');
-      return;
-    }
     let lastTime = -1, lastFrame = -Infinity;
 
-    // A mode switch keeps the camera session, but invalidates every callback from its old worker.
-    const current = () => active === session && active.worker === worker;
+    // A mode switch keeps the stream but invalidates pending model loads and frames.
+    const current = () => session?.recognition === run;
     function fail() {
       if (current()) stop(label + '识别失败，请重试');
     }
 
-    // At most one frame in flight, capped at 15 fps even on high-refresh screens.
+    // Keep one frame in flight and leave more time for animation on the main thread.
     async function capture(now) {
       if (!current()) return;
-      if (now - lastFrame < 1000 / 15 || video.currentTime === lastTime || video.readyState < 2) {
-        active.request = requestAnimationFrame(capture);
+      if (now - lastFrame < 1000 / (usePage ? 10 : 15) || video.currentTime === lastTime ||
+          video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+        run.request = requestAnimationFrame(capture);
         return;
       }
       lastFrame = now;
       lastTime = video.currentTime;
       try {
+        if (usePage) {
+          receive(run.detect(run.recognizer, video));
+          return;
+        }
         const frame = await createImageBitmap(video);
         if (!current()) return frame.close();
-        worker.postMessage(frame, [frame]);
+        run.worker.postMessage(frame, [frame]);
       } catch {
         fail();
       }
     }
 
-    worker.onerror = fail;
-    worker.onmessage = ({ data }) => {
+    function receive(data) {
       if (!current()) return;
       if (data === 'ready') {
         setCameraButton(true, '关闭相机');
@@ -185,8 +190,35 @@
       } else {
         recognize(data);
       }
-      active.request = requestAnimationFrame(capture);
-    };
+      run.request = requestAnimationFrame(capture);
+    }
+
+    try {
+      if (!usePage) {
+        run.worker = new Worker(source, { type: 'module' });
+        run.worker.onerror = fail;
+        run.worker.onmessage = ({ data }) => receive(data);
+        return;
+      }
+
+      // The bundled loader is an ES module. On the page MediaPipe would inject it
+      // as a classic script. Import it here and supply its factory for each task.
+      const [{ createRecognizer, detect }, { default: factory }] = await Promise.all([
+        import(source), import('./vendor/mediapipe/vision_wasm_module_internal.js'),
+      ]);
+      if (!current()) return;
+      window.ModuleFactory = factory;
+      const recognizer = await createRecognizer({
+        wasmLoaderPath: '',
+        wasmBinaryPath: './vendor/mediapipe/vision_wasm_module_internal.wasm',
+      }, document.createElement('canvas'));
+      if (!current()) return recognizer.close();
+      run.recognizer = recognizer;
+      run.detect = detect;
+      receive('ready');
+    } catch {
+      fail();
+    }
   }
 
   async function startCamera() {
@@ -240,7 +272,7 @@
 
   modes.onchange = () => {
     // While permission or playback is pending, startCamera will read the latest selection.
-    if (!session?.worker) return;
+    if (!session?.recognition) return;
     stopRecognition();
     startRecognition();
   };

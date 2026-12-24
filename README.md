@@ -36,7 +36,7 @@
 
 摄像头获准且视频开始播放后才加载所选模式的模型。两种模式共用约 14.31 MB 的 MediaPipe 运行库。表情模型约 3.76 MB，合计约 18.07 MB。手势模型约 8.37 MB，合计约 22.68 MB。以上为未压缩文件大小。
 
-识别在本机 Web Worker 内进行，只返回动作分数和朝向，或手势和位置。切换模式时先终止旧 Worker，再启动新 Worker，沿用原视频流。切到后台会释放摄像头，回到页面时恢复所选模式。手动关闭或拒绝授权后，切回页面不会自动重启。
+识别在本机进行。iPhone、iPad 和缺少 Worker 取帧能力的浏览器直接在页面内读取视频，每秒最多识别 10 帧，避开部分 WebKit 环境下的 Worker 初始化和传帧问题。其他浏览器使用 Web Worker，每秒最多识别 15 帧。切换模式时会释放原识别器，沿用同一视频流。切到后台会释放摄像头，回到页面时恢复所选模式。手动关闭或拒绝授权后，切回页面不会自动重启。
 
 表情控制参考了 [Reactive Particle Demo](https://github.com/okanerturan/reactive-particle-demo) 的头部姿态平滑和追踪恢复思路，沿用本项目的 WebGL 与 Canvas 渲染器。
 
@@ -67,7 +67,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 直接双击 HTML 可以看动画。摄像头交互需要本机回环地址或 HTTPS。部署时保留 `index.html`、`gestures.js`、`face-worker.js`、`gesture-worker.js`、`vendor/mediapipe/` 和 `LICENSE` 的相对路径。确保服务器为 `.mjs` 和 `.js` 返回 JavaScript 类型，为 `.wasm` 返回 `application/wasm`，并直接提供 `.task` 文件。
 
-本地资源包括 [MediaPipe Tasks Vision 1.5.0](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/1.5.0)、[Face Landmarker 模型](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) 和 [Gesture Recognizer 模型](https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task)。详见 [第三方许可证](vendor/mediapipe/LICENSE) 和 [NOTICE](vendor/mediapipe/NOTICE)。SDK 的声明涉及使用与性能指标。若要限定为同源连接，在服务器上给 `face-worker.js` 和 `gesture-worker.js` 响应设置 `Content-Security-Policy: connect-src 'self'`。
+本地资源包括 [MediaPipe Tasks Vision 1.5.0](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/1.5.0)、[Face Landmarker 模型](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) 和 [Gesture Recognizer 模型](https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task)。详见 [第三方许可证](vendor/mediapipe/LICENSE) 和 [NOTICE](vendor/mediapipe/NOTICE)。SDK 的声明涉及使用与性能指标。`index.html` 已限制页面内识别只允许同源连接。若要对 Worker 应用相同限制，在服务器上给 `face-worker.js` 和 `gesture-worker.js` 响应设置 `Content-Security-Policy: connect-src 'self'`。
 
 ## 关于视频
 

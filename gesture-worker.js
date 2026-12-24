@@ -1,14 +1,16 @@
 import { FilesetResolver, GestureRecognizer } from './vendor/mediapipe/vision_bundle.mjs';
 
-// Run inference away from the WebGL animation. Only a pose and a palm position leave this worker.
 const root = new URL('./vendor/mediapipe', import.meta.url).href;
-const files = await FilesetResolver.forVisionTasks(root, true);
-const recognizer = await GestureRecognizer.createFromOptions(files, {
-  baseOptions: { modelAssetPath: root + '/gesture_recognizer.task', delegate: 'CPU' },
-  runningMode: 'VIDEO',
-  numHands: 2,
-  minHandDetectionConfidence: .4,
-});
+
+export function createRecognizer(files, canvas) {
+  return GestureRecognizer.createFromOptions(files, {
+    canvas,
+    baseOptions: { modelAssetPath: root + '/gesture_recognizer.task', delegate: 'CPU' },
+    runningMode: 'VIDEO',
+    numHands: 2,
+    minHandDetectionConfidence: .4,
+  });
+}
 
 // MediaPipe normalizes x and y separately. Compare actual distances in units of palm size.
 function isHeart(hands, width, height) {
@@ -34,29 +36,29 @@ function isHeart(hands, width, height) {
   });
 }
 
-self.onmessage = ({ data: frame }) => {
-  try {
-    const result = recognizer.recognizeForVideo(frame, performance.now());
-    const hand = result.landmarks[0];
-    if (!hand) {
-      self.postMessage(null);
-      return;
-    }
-    if (isHeart(result.landmarks, frame.width, frame.height)) {
-      self.postMessage({ pose: 'Heart' });
-      return;
-    }
-    // With two hands in view, landmark ordering can switch from frame to frame.
-    if (result.landmarks.length > 1) {
-      self.postMessage({ pose: '' });
-      return;
-    }
-    const best = result.gestures[0]?.[0];
-    // Mirror the front camera. Knuckles move much less than fingertips when forming a fist.
-    const x = 1 - (hand[5].x + hand[9].x + hand[13].x + hand[17].x) / 4;
-    self.postMessage({ x, pose: best?.score >= .55 ? best.categoryName : '' });
-  } finally {
-    frame.close();
+export function detect(recognizer, frame) {
+  const result = recognizer.recognizeForVideo(frame, performance.now());
+  const hand = result.landmarks[0];
+  if (!hand) return null;
+  if (isHeart(result.landmarks, frame.videoWidth ?? frame.width, frame.videoHeight ?? frame.height)) {
+    return { pose: 'Heart' };
   }
-};
-self.postMessage('ready');
+  // With two hands in view, landmark ordering can switch from frame to frame.
+  if (result.landmarks.length > 1) return { pose: '' };
+  const best = result.gestures[0]?.[0];
+  // Mirror the front camera. Knuckles move much less than fingertips when forming a fist.
+  const x = 1 - (hand[5].x + hand[9].x + hand[13].x + hand[17].x) / 4;
+  return { x, pose: best?.score >= .55 ? best.categoryName : '' };
+}
+
+if (typeof document === 'undefined') {
+  const recognizer = await createRecognizer(await FilesetResolver.forVisionTasks(root, true));
+  self.onmessage = ({ data: frame }) => {
+    try {
+      self.postMessage(detect(recognizer, frame));
+    } finally {
+      frame.close();
+    }
+  };
+  self.postMessage('ready');
+}
