@@ -2,7 +2,8 @@
   'use strict';
   if (qa !== null) return;
   const controls = document.querySelector('#gestures');
-  const status = document.querySelector('#hand-status');
+  const modes = document.querySelector('#mode-switch');
+  const status = document.querySelector('#control-status');
   const camera = document.querySelector('#camera');
   const video = document.querySelector('#webcam');
   let session = null;
@@ -18,17 +19,80 @@
     camera.querySelector('span').textContent = text;
   }
 
+  function stopRecognition() {
+    cancelAnimationFrame(session.request);
+    session.worker?.terminate();
+    session.worker = null;
+    motion.burst = null;
+  }
+
   function stop(message = '') {
     if (session) {
-      cancelAnimationFrame(session.request);
-      session.worker?.terminate();
+      stopRecognition();
       video.srcObject?.getTracks().forEach(track => track.stop());
       video.srcObject = null;
       session = null;
     }
     steer('tree');
     show(message);
-    setCameraButton(false, message ? '重试' : '开启手势');
+    setCameraButton(false, message ? '重试' : '开启相机');
+  }
+
+  function facePose({ left, right, jaw, smile, pucker }) {
+    if (Math.min(left, right) > .62) return 'tree';
+    if (left > .72 && right < .30) return 'winkLeft';
+    if (right > .72 && left < .30) return 'winkRight';
+    if (pucker > .70 && jaw < .30) return 'kiss';
+    if (smile > .55) return 'heart';
+    if (jaw > .52) return 'cloud';
+    return '';
+  }
+
+  function trackFace() {
+    let yaw, anchor, candidate, triggerAt, lastTime = -Infinity;
+    return face => {
+      const now = performance.now();
+      // Reacquisition starts a fresh hold and never turns the scene by itself.
+      if (!face || now - lastTime > 500) {
+        yaw = anchor = candidate = undefined;
+      }
+      lastTime = now;
+      if (!face) return show('请正对摄像头');
+      if (elapsed < interactionStart) return show('成树后可嘟嘴送飞吻 · 眨单眼放烟花');
+
+      let turn = 0;
+      if (face.yaw === undefined) {
+        yaw = anchor = undefined;
+      } else {
+        yaw = mix(yaw ?? face.yaw, face.yaw, .45);
+        anchor ??= yaw;
+        if (Math.abs(yaw - anchor) > .035) {
+          turn = -2.6 * (yaw - anchor);
+          anchor = yaw;
+        }
+      }
+
+      // Hold times are independent of inference speed. A normal blink is too short to reset.
+      const pose = facePose(face);
+      const wink = pose === 'winkLeft' || pose === 'winkRight';
+      if (candidate !== pose) {
+        candidate = pose;
+        triggerAt = now + (pose === 'tree' ? 500 : wink ? 180 : 260);
+      }
+      let shape = motion.shape;
+      if (pose && now >= triggerAt) {
+        triggerAt = Infinity; // One action per hold.
+        if (wink || pose === 'kiss') {
+          if (!reducedMotion.matches) {
+            motion.burst = { start: elapsed, kiss: pose === 'kiss', side: pose === 'winkLeft' ? -1 : 1 };
+          }
+        } else {
+          shape = pose;
+        }
+      }
+      if (turn || shape !== motion.shape) steer(shape, turn);
+      show(shape === 'tree' ? '微笑变爱心 · 张嘴散开 · 转头旋转' : '闭眼半秒变回树 · 转头旋转');
+    };
   }
 
   function trackHand() {
@@ -73,11 +137,63 @@
     };
   }
 
+  function startRecognition() {
+    const active = session;
+    const face = modes.querySelector(':checked').value === 'face';
+    const label = face ? '表情' : '手势';
+    show('正在加载' + label + '识别…');
+    const recognize = face ? trackFace() : trackHand();
+    let worker;
+    try {
+      worker = active.worker = new Worker(face ? './face-worker.js' : './gesture-worker.js', { type: 'module' });
+    } catch {
+      stop(label + '识别不可用，请重试');
+      return;
+    }
+    let lastTime = -1, lastFrame = -Infinity;
+
+    // A mode switch keeps the camera session, but invalidates every callback from its old worker.
+    const current = () => active === session && active.worker === worker;
+    function fail() {
+      if (current()) stop(label + '识别失败，请重试');
+    }
+
+    // At most one frame in flight, capped at 15 fps even on high-refresh screens.
+    async function capture(now) {
+      if (!current()) return;
+      if (now - lastFrame < 1000 / 15 || video.currentTime === lastTime || video.readyState < 2) {
+        active.request = requestAnimationFrame(capture);
+        return;
+      }
+      lastFrame = now;
+      lastTime = video.currentTime;
+      try {
+        const frame = await createImageBitmap(video);
+        if (!current()) return frame.close();
+        worker.postMessage(frame, [frame]);
+      } catch {
+        fail();
+      }
+    }
+
+    worker.onerror = fail;
+    worker.onmessage = ({ data }) => {
+      if (!current()) return;
+      if (data === 'ready') {
+        setCameraButton(true, '关闭相机');
+        show(face ? '请正对摄像头' : '请将手放入画面');
+      } else {
+        recognize(data);
+      }
+      active.request = requestAnimationFrame(capture);
+    };
+  }
+
   async function startCamera() {
     if (document.hidden || session) return;
     startWhenVisible = false;
     if (!navigator.mediaDevices?.getUserMedia || location.protocol === 'file:') {
-      stop('请用 HTTPS 或 localhost 开启手势');
+      stop('请用 HTTPS 或 localhost 开启相机');
       return;
     }
     const active = session = {};
@@ -102,44 +218,7 @@
       };
       await video.play();
       if (active !== session) return;
-      show('正在加载手势识别…');
-      const worker = active.worker = new Worker('./gesture-worker.js', { type: 'module' });
-      const recognize = trackHand();
-      let lastTime = -1, lastFrame = -Infinity;
-
-      function fail() {
-        if (active === session) stop('手势识别失败，请重试');
-      }
-
-      // At most one frame in flight, capped at 15 fps even on high-refresh screens.
-      async function capture(now) {
-        if (active !== session) return;
-        if (now - lastFrame < 1000 / 15 || video.currentTime === lastTime || video.readyState < 2) {
-          active.request = requestAnimationFrame(capture);
-          return;
-        }
-        lastFrame = now;
-        lastTime = video.currentTime;
-        try {
-          const frame = await createImageBitmap(video);
-          if (active !== session) return frame.close();
-          worker.postMessage(frame, [frame]);
-        } catch {
-          fail();
-        }
-      }
-
-      worker.onerror = fail;
-      worker.onmessage = ({ data }) => {
-        if (active !== session) return;
-        if (data === 'ready') {
-          setCameraButton(true, '关闭手势');
-          show('请将手放入画面');
-        } else {
-          recognize(data);
-        }
-        active.request = requestAnimationFrame(capture);
-      };
+      startRecognition();
     } catch (error) {
       if (active === session) stop(error.name === 'NotAllowedError'
         ? '请允许使用摄像头后重试' : '摄像头不可用，请重试');
@@ -159,6 +238,12 @@
     else if (startWhenVisible) startCamera();
   }
 
+  modes.onchange = () => {
+    // While permission or playback is pending, startCamera will read the latest selection.
+    if (!session?.worker) return;
+    stopRecognition();
+    startRecognition();
+  };
   camera.onclick = () => session ? stop() : startCamera();
   document.addEventListener('visibilitychange', syncCamera);
   window.addEventListener('pagehide', pauseCamera);

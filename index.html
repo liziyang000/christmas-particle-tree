@@ -68,31 +68,41 @@ const SETTINGS = Object.freeze({
       font: 13px/1.4 system-ui, sans-serif;
     }
     #gestures[hidden] { display: none; }
-    #gestures button {
+    #mode-switch, #camera {
+      display: flex;
+      border-radius: 24px;
+      border: 1px solid #d8efff47;
+      background: #071529b3;
+      backdrop-filter: blur(12px);
+    }
+    #mode-switch { padding: 2px; }
+    #mode-switch label { position: relative; }
+    #mode-switch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+    #mode-switch span, #camera {
       display: inline-flex;
       align-items: center;
       gap: 6px;
       flex: none;
-      min-height: 40px;
-      padding: 0 14px;
+      min-height: 36px;
+      padding: 0 12px;
       border-radius: 24px;
-      border: 1px solid #d8efff47;
-      background: #0715299c;
-      backdrop-filter: blur(12px);
       color: inherit;
       font: inherit;
       cursor: pointer;
       touch-action: manipulation;
+      white-space: nowrap;
     }
-    #gestures button:hover, #gestures button[aria-pressed=true] {
-      background: #163548d9;
-      border-color: #a3e8eb99;
-    }
+    #mode-switch label:hover span, #camera:hover { background: #163548d9; }
+    #mode-switch input:checked + span { background: #c2f2f1; color: #092336; font-weight: 600; }
+    #mode-switch input:focus-visible + span, #camera:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+    #camera { min-height: 42px; }
+    #camera[aria-pressed=true] svg { color: #a2f0db; }
     #gestures svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
-    #hand-status { margin-right: auto; color: #def6ff; text-shadow: 0 1px 5px #000; }
-    @media (max-width: 480px) {
-      #gestures { font-size: 12px; }
-      #gestures button { padding: 0 11px; }
+    #control-status { margin-right: auto; color: #def6ff; text-shadow: 0 1px 5px #000; }
+    @media (max-width: 600px) and (orientation: portrait), (max-width: 500px) {
+      #gestures { flex-wrap: wrap; justify-content: center; font-size: 12px; }
+      #mode-switch span, #camera { padding: 0 9px; }
+      #control-status { order: 1; flex-basis: 100%; text-align: center; }
     }
   </style>
   <style>
@@ -225,10 +235,20 @@ const SETTINGS = Object.freeze({
     <canvas id="accents" aria-hidden="true"></canvas>
   </main>
   <div id="gestures" lang="zh-CN" hidden>
-    <span id="hand-status" role="status"></span>
-    <button id="camera" type="button" aria-pressed="false" title="比心变爱心，张手散开，握拳聚合，左右挥手旋转。画面在本机处理。">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12V5.5a1.65 1.65 0 0 1 3.3 0V11 3.6a1.65 1.65 0 1 1 3.3 0V11 5a1.65 1.65 0 0 1 3.3 0v6.5-4a1.65 1.65 0 1 1 3.3 0v7.2a7.4 7.4 0 0 1-13.5 4.2L2.4 13a1.7 1.7 0 0 1 2.7-2L8 14"/></svg>
-      <span>开启手势</span>
+    <span id="control-status" role="status"></span>
+    <div id="mode-switch" role="radiogroup" aria-label="互动方式">
+      <label title="微笑变爱心，张嘴散开，闭眼聚合，左右转头旋转。嘟嘴送飞吻，眨单眼放烟花。">
+        <input type="radio" name="mode" value="face" autocomplete="off" checked>
+        <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M8.5 9v1m7-1v1M8 14c2 3.5 6 3.5 8 0"/></svg>表情</span>
+      </label>
+      <label title="比心变爱心，张手散开，握拳聚合，左右挥手旋转。">
+        <input type="radio" name="mode" value="hand" autocomplete="off">
+        <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12V5.5a1.65 1.65 0 0 1 3.3 0V11 3.6a1.65 1.65 0 1 1 3.3 0V11 5a1.65 1.65 0 0 1 3.3 0v6.5-4a1.65 1.65 0 1 1 3.3 0v7.2a7.4 7.4 0 0 1-13.5 4.2L2.4 13a1.7 1.7 0 0 1 2.7-2L8 14"/></svg>手势</span>
+      </label>
+    </div>
+    <button id="camera" type="button" aria-pressed="false" title="画面在本机处理">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></svg>
+      <span>开启相机</span>
     </button>
     <video id="webcam" muted playsinline hidden></video>
   </div>
@@ -240,7 +260,7 @@ const TREE_RADIUS = 1.29;
 const TREE_TAPER = 0.84;
 const TREE_STRIDE = 16; // branch, opening position, style, spiral cloud, heart
 // Spread leaves the tree. Heart blends the two destinations without passing through the tree.
-const motion = { shape: 'tree', spread: 0, heart: 0, yaw: 0, targetYaw: 0 };
+const motion = { shape: 'tree', spread: 0, heart: 0, yaw: 0, targetYaw: 0, burst: null };
 const treeRotation = time => time * SETTINGS.rotationSpeed + motion.yaw;
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -2945,6 +2965,55 @@ function createOverlay(canvas, options = {}) {
     context.globalAlpha = 1;
   }
 
+  // A wink lights the corresponding side of the sky. A kiss reuses the tree's 3D heart points.
+  function drawBurst(time, halfWidth) {
+    const { start, kiss, side } = motion.burst;
+    const t = (time - start) / 1.4;
+    if (t >= 1) {
+      motion.burst = null;
+      return;
+    }
+    const radius = Math.min(halfWidth * (kiss ? .83 : .45), kiss ? 330 : 190);
+    const fade = smooth(0, .07, t) * (1 - smooth(.58, 1, t));
+    context.save();
+    context.globalCompositeOperation = 'lighter';
+    context.translate(halfWidth * (kiss ? 1 : 1 + .50 * side), kiss ? 440 - 150 * t : 245 + 130 * t * t);
+    const reach = radius * (1 - Math.exp(-5 * t));
+    for (let i = 0; i < (kiss ? 2400 : 160); i++) {
+      const offset = i * TREE_STRIDE;
+      const seed = particles[offset + 8];
+      let x, y;
+      if (kiss) {
+        const scale = radius * .28 / (1.18 - t - .25 * particles[offset + 15]);
+        x = scale * particles[offset + 13];
+        y = -scale * particles[offset + 14];
+      } else {
+        const distance = reach * (.08 + .92 * Math.sqrt(seed));
+        const angle = i * 2.4;
+        x = distance * Math.cos(angle);
+        y = distance * Math.sin(angle);
+        context.globalAlpha = fade * (.2 + .4 * seed);
+        context.strokeStyle = '#ffae41';
+        context.lineWidth = .65 + .75 * seed;
+        context.beginPath();
+        context.moveTo(.66 * x, .66 * y - 25 * t);
+        context.lineTo(x, y);
+        context.stroke();
+      }
+      const size = .65 + 1.55 * seed;
+      context.globalAlpha = fade * (.45 + .55 * seed);
+      context.fillStyle = kiss ? '#ff3473' : '#ffce70';
+      context.beginPath();
+      context.arc(x, y, size, 0, TAU);
+      context.fill();
+      if (seed > .7) {
+        context.globalAlpha *= kiss ? .16 : .44;
+        context.drawImage(snowGlow, x - 9, y - 9, 18, 18);
+      }
+    }
+    context.restore();
+  }
+
   return function draw(time, camera, opening) {
     if (!context) return;
     const { halfWidth } = camera;
@@ -2959,6 +3028,7 @@ function createOverlay(canvas, options = {}) {
     drawSnow(time, halfWidth);
     context.restore();
     if (opening.star.radius > 0) drawStar(context, time, opening.star, camera);
+    if (motion.burst) drawBurst(time, halfWidth);
     drawGreeting(context, time, scaleY, {
       start: titleAt, duration: 1.50, center: halfWidth,
       baseline: camera.aspect <= 1 ? 794 : titleY, width: Math.min(550, halfWidth * 1.52),

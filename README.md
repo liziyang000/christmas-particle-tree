@@ -1,6 +1,6 @@
 # Christmas Tree · WebGL 粒子圣诞树
 
-一棵在极光下逐层生长的粒子圣诞树。纯前端，WebGL2 实时渲染，可选摄像头手势控制。
+一棵在极光下逐层生长的粒子圣诞树。纯前端，WebGL2 实时渲染，默认用面部表情操控，也可以切换到手势。
 
 基于 [VvCrsi/christmas](https://github.com/VvCrsi/christmas/tree/afded882ba5d4907baca2d983c5d50cb20e13014) 修改。[上游演示](https://vvcrsi.github.io/christmas/) 展示原始横屏构图。
 
@@ -10,18 +10,35 @@
 - **生长**：粒子自下而上逐层堆叠，圣诞树从地面长出来
 - **成型**：树身发光、光带环绕旋转，树顶星芒，地下铺满金色铃铛与彩球，极光在背景流动
 
-## 手势交互
+## 摄像头交互
 
-打开页面后，开场动画照常播放，页面会自动请求使用前置摄像头。浏览器提示时选择「允许」，手势识别就会自动启动。祝福语出现后即可互动。让手完整出现在镜头前，保持光线充足。
+打开页面后，开场动画照常播放，页面会自动请求使用前置摄像头。允许后，等祝福语出现即可互动。顶部的「表情 / 手势」可以随时切换，切换时保留当前粒子形态。拒绝授权也可以看完整动画。
+
+### 表情（默认）
+
+保持光线充足，让一张脸完整出现在镜头里。自然表情会保留当前形态。
+
+- 微笑片刻，粒子组成跳动的粉色爱心。张大嘴稍作停留，粒子散成螺旋星云。
+- 双眼闭合约半秒，粒子重新聚成圣诞树。普通眨眼不会触发复位。
+- 左右转头可转动树或星云。重新入镜时会以当前头部方向为起点。
+- 嘟嘴送出一颗飞吻爱心，单眼眨一下并稍作停留，在对应一侧绽放金色烟花。
+
+### 手势
 
 - 双手比心时，两根食指在上方相接、两根拇指在下方相接。也可以单手交叉拇指和食指，收起另外三指。保持片刻，粒子就会组成跳动的粉色爱心。
 - 张开手掌，稍作停留，树会散成螺旋星云。
 - 握拳，稍作停留，粒子重新聚成圣诞树。
 - 单手左右挥动可转动树或星云。双手同时入镜时会暂停旋转识别，方便比心。
 
-开场结束后，圣诞树保持原有动画，只有做出相应手势才会变成爱心或星云。关闭手势后恢复树形。系统开启减弱动态效果时，手势直接切换画面。
+关闭相机后恢复树形，切换模式不会重新开启相机。系统开启减弱动态效果时，直接切换形态，关闭飞吻和烟花动效。
 
-获得摄像头权限后才加载识别资源（约 22.7 MB，未压缩）。浏览器在独立的 Web Worker 内识别画面，主线程只接收手势和位置。切到后台会释放摄像头，回到页面时自动恢复。手动关闭或拒绝授权后，切回页面不会自动重启。
+### 资源加载
+
+摄像头获准且视频开始播放后才加载所选模式的模型。两种模式共用约 14.31 MB 的 MediaPipe 运行库。表情模型约 3.76 MB，合计约 18.07 MB。手势模型约 8.37 MB，合计约 22.68 MB。以上为未压缩文件大小。
+
+识别在本机 Web Worker 内进行，只返回动作分数和朝向，或手势和位置。切换模式时先终止旧 Worker，再启动新 Worker，沿用原视频流。切到后台会释放摄像头，回到页面时恢复所选模式。手动关闭或拒绝授权后，切回页面不会自动重启。
+
+表情控制参考了 [Reactive Particle Demo](https://github.com/okanerturan/reactive-particle-demo) 的头部姿态平滑和追踪恢复思路，沿用本项目的 WebGL 与 Canvas 渲染器。
 
 ## 两个版本
 
@@ -48,9 +65,9 @@ python3 -m http.server 8000 --bind 127.0.0.1
 # 访问 http://127.0.0.1:8000/
 ```
 
-直接双击 HTML 可以看动画。手势需要本机回环地址或 HTTPS。部署时保留 `index.html`、`gestures.js`、`gesture-worker.js`、`vendor/mediapipe/` 和 `LICENSE` 的相对路径。确保服务器为 `.mjs` 和 `.js` 返回 JavaScript 类型，为 `.wasm` 返回 `application/wasm`，并直接提供 `.task` 文件。
+直接双击 HTML 可以看动画。摄像头交互需要本机回环地址或 HTTPS。部署时保留 `index.html`、`gestures.js`、`face-worker.js`、`gesture-worker.js`、`vendor/mediapipe/` 和 `LICENSE` 的相对路径。确保服务器为 `.mjs` 和 `.js` 返回 JavaScript 类型，为 `.wasm` 返回 `application/wasm`，并直接提供 `.task` 文件。
 
-本地资源包括 [MediaPipe Tasks Vision 1.5.0](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/1.5.0) 和 [Gesture Recognizer 模型](https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task)。详见 [第三方许可证](vendor/mediapipe/LICENSE) 和 [NOTICE](vendor/mediapipe/NOTICE)。SDK 的声明涉及使用与性能指标。若要像本地预览一样限定为同源连接，在服务器上给 `gesture-worker.js` 响应设置 `Content-Security-Policy: connect-src 'self'`。
+本地资源包括 [MediaPipe Tasks Vision 1.5.0](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/1.5.0)、[Face Landmarker 模型](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) 和 [Gesture Recognizer 模型](https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task)。详见 [第三方许可证](vendor/mediapipe/LICENSE) 和 [NOTICE](vendor/mediapipe/NOTICE)。SDK 的声明涉及使用与性能指标。若要限定为同源连接，在服务器上给 `face-worker.js` 和 `gesture-worker.js` 响应设置 `Content-Security-Policy: connect-src 'self'`。
 
 ## 关于视频
 
